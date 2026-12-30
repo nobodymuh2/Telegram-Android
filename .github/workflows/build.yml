@@ -31,11 +31,46 @@ jobs:
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
         run: |
-          test -n "$TG_API_ID" && test -n "$TG_API_HASH" || { echo "Secrets kiritilmagan"; exit 1; }
+          [[ "$TG_API_ID" =~ ^[0-9]+$ ]] || { echo "TG_API_ID faqat raqam bo'lishi kerak"; exit 1; }
+          [[ "$TG_API_HASH" =~ ^[0-9a-f]{32}$ ]] || { echo "TG_API_HASH 32 ta belgi (0-9, a-f) bo'lishi kerak"; exit 1; }
           F=TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
           sed -i "s/APP_ID = 4;/APP_ID = $TG_API_ID;/; s/APP_HASH = \"[0-9a-f]*\";/APP_HASH = \"$TG_API_HASH\";/" $F
           sed -i 's/abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"/abiFilters "arm64-v8a"/' TMessagesProj_AppStandalone/build.gradle
           sed -i '0,/^        minSdk 23$/s//        minSdk 23\n        ndk { abiFilters "arm64-v8a" }/' TMessagesProj/build.gradle
+
+      - name: Hajmni kamaytirish
+        run: |
+          python3 - << 'PY'
+          import re
+
+          def patch(path, pattern, add):
+              s = open(path, encoding="utf-8").read()
+              s, n = re.subn(pattern, lambda m: m.group(0) + add(m), s, count=1)
+              if n != 1:
+                  raise SystemExit("Topilmadi: " + pattern + " / " + path)
+              open(path, "w", encoding="utf-8").write(s)
+
+          f = "TMessagesProj/src/main/java/org/telegram/messenger/LanguageDetector.java"
+          patch(f, r"boolean\s+hasSupport\s*\(\s*\)\s*\{",
+                lambda m: "\n        if (true) return false;")
+          patch(f, r"void\s+detectLanguage\s*\([^)]*ExceptionCallback\s+(\w+)[^)]*\)\s*\{",
+                lambda m: '\n        if (true) { if (%s != null) %s.run(new Exception("off")); return; }' % (m[1], m[1]))
+
+          with open("TMessagesProj_AppStandalone/build.gradle", "a") as g:
+              g.write('''
+          android {
+              defaultConfig {
+                  resourceConfigurations += ["en", "ru", "uz", "xhdpi"]
+              }
+              packagingOptions {
+                  jniLibs { excludes += ["**/liblanguage_id_l2c_jni.so"] }
+              }
+              aaptOptions {
+                  ignoreAssetsPattern "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:!tflite_langid.tflite.jpg"
+              }
+          }
+          ''')
+          PY
 
       - name: APK yigish
         run: ./gradlew :TMessagesProj_AppStandalone:assembleAfatStandalone --stacktrace
