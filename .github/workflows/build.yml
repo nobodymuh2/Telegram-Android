@@ -60,7 +60,10 @@ jobs:
               g.write('''
           android {
               defaultConfig {
-                  resourceConfigurations += ["en", "ru", "uz", "xhdpi"]
+                  resourceConfigurations += ["xhdpi"]
+              }
+              androidResources {
+                  localeFilters += ["en", "ru", "uz"]
               }
               packagingOptions {
                   jniLibs { excludes += ["**/liblanguage_id_l2c_jni.so"] }
