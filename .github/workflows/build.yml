@@ -34,7 +34,7 @@ jobs:
           [[ "$TG_API_ID" =~ ^[0-9]+$ ]] || { echo "TG_API_ID faqat raqam bo'lishi kerak"; exit 1; }
           [[ "$TG_API_HASH" =~ ^[0-9a-f]{32}$ ]] || { echo "TG_API_HASH 32 ta belgi (0-9, a-f) bo'lishi kerak"; exit 1; }
           F=TMessagesProj/src/main/java/org/telegram/messenger/BuildVars.java
-          sed -i "s/APP_ID = 4;/APP_ID = $TG_API_ID;/; s/APP_HASH = \"[0-9a-f]*\";/APP_HASH = \"$TG_API_HASH\";/" $F
+          sed -i "s/APP_ID = 4;/APP_ID = $TG_API_ID;/; s/APP_HASH = \"[0-9a-f]*\";/APP_HASH = \"$TG_API_HASH\";/" "$F"
           sed -i 's/abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"/abiFilters "arm64-v8a"/' TMessagesProj_AppStandalone/build.gradle
           sed -i '0,/^        minSdk 23$/s//        minSdk 23\n        ndk { abiFilters "arm64-v8a" }/' TMessagesProj/build.gradle
 
@@ -44,35 +44,88 @@ jobs:
           import re
 
           def patch(path, pattern, add):
-              s = open(path, encoding="utf-8").read()
+              with open(path, encoding="utf-8") as fh:
+                  s = fh.read()
               s, n = re.subn(pattern, lambda m: m.group(0) + add(m), s, count=1)
               if n != 1:
                   raise SystemExit("Topilmadi: " + pattern + " / " + path)
-              open(path, "w", encoding="utf-8").write(s)
+              with open(path, "w", encoding="utf-8") as fh:
+                  fh.write(s)
 
           f = "TMessagesProj/src/main/java/org/telegram/messenger/LanguageDetector.java"
-          patch(f, r"boolean\s+hasSupport\s*\(\s*\)\s*\{",
-                lambda m: "\n        if (true) return false;")
-          patch(f, r"void\s+detectLanguage\s*\([^)]*ExceptionCallback\s+(\w+)[^)]*\)\s*\{",
-                lambda m: '\n        if (true) { if (%s != null) %s.run(new Exception("off")); return; }' % (m[1], m[1]))
+          patch(f, r"boolean\s+hasSupport\s*\(\s*\)\s*\{", lambda m: "\n        if (true) return false;")
+          patch(
+              f,
+              r"void\s+detectLanguage\s*\([^)]*ExceptionCallback\s+(\w+)[^)]*\)\s*\{",
+              lambda m: '\n        if (true) { if (%s != null) %s.run(new Exception("off")); return; }' % (m[1], m[1]),
+          )
 
-          with open("TMessagesProj_AppStandalone/build.gradle", "a") as g:
-              g.write('''
+          gradle_path = "TMessagesProj_AppStandalone/build.gradle"
+          with open(gradle_path, encoding="utf-8") as fh:
+              gs = fh.read()
+          if "localeFilters" not in gs:
+              gs = re.sub(
+                  r"(defaultConfig\s*\{)",
+                  r'\1\n        androidResources {\n            localeFilters += ["en", "ru", "uz"]\n        }',
+                  gs,
+                  count=1,
+              )
+              gs += '''
           android {
-              defaultConfig {
-                  resourceConfigurations += ["xhdpi"]
-              }
-              androidResources {
-                  localeFilters += ["en", "ru", "uz"]
-              }
               packagingOptions {
-                  jniLibs { excludes += ["**/liblanguage_id_l2c_jni.so"] }
+                  jniLibs { excludes += ["**/liblanguage_id_12c_jni.so"] }
               }
               aaptOptions {
                   ignoreAssetsPattern "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:!tflite_langid.tflite.jpg"
               }
           }
-          ''')
+          '''
+              with open(gradle_path, "w", encoding="utf-8") as fh:
+                  fh.write(gs)
+          PY
+
+      - name: Grom nomi va ikonkasi
+        run: |
+          python3 - << 'PY'
+          import glob, os, re, shutil
+
+          src_icon = "grom_icon.png" if os.path.exists("grom_icon.png") else "grom_korinishi.png"
+          if not os.path.exists(src_icon):
+              raise SystemExit("grom_icon.png yoki grom_korinishi.png repo ildizida yo'q")
+
+          res = "TMessagesProj/src/main/res/"
+          for d in ("mipmap-xxxhdpi", "mipmap-anydpi-v26", "values"):
+              os.makedirs(res + d, exist_ok=True)
+          shutil.copy(src_icon, res + "mipmap-xxxhdpi/grom_fg.png")
+          shutil.copy(src_icon, res + "mipmap-xxxhdpi/grom_icon.png")
+          with open(res + "values/grom.xml", "w", encoding="utf-8") as fh:
+              fh.write('<resources><color name="grom_bg">#EEEEEE</color></resources>\n')
+          with open(res + "mipmap-anydpi-v26/grom_icon.xml", "w", encoding="utf-8") as fh:
+              fh.write(
+                  '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">'
+                  '<background android:drawable="@color/grom_bg"/>'
+                  '<foreground android:drawable="@mipmap/grom_fg"/></adaptive-icon>\n'
+              )
+
+          def fix(m):
+              tag = m[0]
+              tag = re.sub(r'android:(icon|roundIcon)="[^"]*"', r'android:\1="@mipmap/grom_icon"', tag)
+              if tag.startswith("<application"):
+                  tag = re.sub(r'android:label="[^"]*"', 'android:label="Grom"', tag)
+              return tag
+
+          count = 0
+          for f in glob.glob("TMessagesProj*/**/AndroidManifest*.xml", recursive=True):
+              with open(f, encoding="utf-8") as fh:
+                  s = fh.read()
+              new = re.sub(r'<(application|activity-alias)\b[^>]*>', fix, s)
+              if new != s:
+                  with open(f, "w", encoding="utf-8") as fh:
+                      fh.write(new)
+                  count += 1
+                  print("O'zgardi:", f)
+          if not count:
+              raise SystemExit("Manifest topilmadi")
           PY
 
       - name: APK yigish
