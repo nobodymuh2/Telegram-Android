@@ -72,8 +72,11 @@ jobs:
               )
               gs += '''
           android {
+              defaultConfig {
+                  resourceConfigurations += ["xhdpi"]
+              }
               packagingOptions {
-                  jniLibs { excludes += ["**/liblanguage_id_12c_jni.so"] }
+                  jniLibs { excludes += ["**/liblanguage_id_l2c_jni.so"] }
               }
               aaptOptions {
                   ignoreAssetsPattern "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:!tflite_langid.tflite.jpg"
@@ -126,6 +129,36 @@ jobs:
                   print("O'zgardi:", f)
           if not count:
               raise SystemExit("Manifest topilmadi")
+          PY
+
+      - name: Kesh, auto-download va silliq otish
+        run: |
+          python3 - << 'PY'
+          import re
+          base = "TMessagesProj/src/main/java/org/telegram/"
+
+          def sub(path, pattern, repl, count):
+              with open(base + path, encoding="utf-8") as fh:
+                  s = fh.read()
+              s, n = re.subn(pattern, repl, s)
+              if n != count:
+                  raise SystemExit("Topilmadi: %s / %s (%d)" % (pattern, path, n))
+              with open(base + path, "w", encoding="utf-8") as fh:
+                  fh.write(s)
+
+          # Auto-download standart holatda ochiq emas (11-qiymat = enabled)
+          sub("messenger/DownloadController.java",
+              r'(String default(?:Low|Medium|High) = "(?:[0-9]+_){10})1_', r'\g<1>0_', 3)
+
+          # Kesh: shaxsiy chat 1 hafta, guruh va kanal 1 kun
+          f = "messenger/CacheByChatsController.java"
+          for kind, value in (("USER", "ONE_WEEK"), ("GROUP", "ONE_DAY"), ("CHANNEL", "ONE_DAY")):
+              sub(f, r'(type == KEEP_MEDIA_TYPE_%s\) \{\s*return )KEEP_MEDIA_\w+;' % kind,
+                  r'\g<1>KEEP_MEDIA_%s;' % value, 1)
+
+          # Ekranlar almashishi biroz sekinroq
+          sub("ui/ActionBar/ActionBarLayout.java",
+              r'preview && open \? 190\.0f : 150\.0f', 'preview && open ? 280.0f : 240.0f', 1)
           PY
 
       - name: APK yigish
